@@ -1,0 +1,6 @@
+{
+  "name": "Mercedes EV Card",
+  "filename": "mercedes-ev-card.js",
+  "render_readme": true,
+  "homeassistant": "2025.8.0"
+}

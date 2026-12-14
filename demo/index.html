@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mercedes EV Card Demo</title>
+<style>
+  :root {
+    --primary-text-color: #141414; --secondary-text-color: #5e5e5e; --disabled-text-color: #9e9e9e;
+    --divider-color: #e3e3e3; --card-background-color: #fff; --secondary-background-color: #f3f4f6;
+    --primary-color: #03a9f4; --primary-background-color: #fafafa;
+  }
+  body.dark {
+    --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b; --divider-color: #3a3a3a;
+    --card-background-color: #1c1c1c; --secondary-background-color: #282828; --primary-background-color: #111;
+  }
+  body { margin: 0; padding: 16px; background: var(--primary-background-color); font-family: Roboto, -apple-system, system-ui, sans-serif; }
+  .controls { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; color: var(--primary-text-color); font-size: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 440px)); gap: 16px; align-items: start; }
+  #log { margin-top: 16px; font: 12px ui-monospace, monospace; color: var(--secondary-text-color); white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div class="controls">
+  <label>Szenario <select id="scenario">
+    <option value="real">Echte Daten (verriegelt, Laden beendet)</option>
+    <option value="charging">Lädt an der Wallbox</option>
+    <option value="open">Entriegelt, Tür + Fenster + Heckklappe offen</option>
+    <option value="climate">Vorklimatisierung läuft</option>
+    <option value="pin">Entriegeln braucht PIN</option>
+    <option value="unavailable">Nicht verfügbar</option>
+  </select></label>
+  <label>Sprache <select id="lang"><option>de</option><option>en</option></select></label>
+  <label><input type="checkbox" id="dark"> Dark Mode</label>
+</div>
+<div class="grid">
+  <div id="slot1"></div>
+  <div id="slot2" style="max-width:340px"></div>
+</div>
+<div id="log"></div>
+
+<script>
+  customElements.define("ha-card", class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" }).innerHTML =
+        `<style>:host{display:block;background:var(--card-background-color);border-radius:12px;border:1px solid var(--divider-color);color:var(--primary-text-color)}</style><slot></slot>`;
+    }
+  });
+</script>
+<script src="../mercedes-ev-card.js"></script>
+<script>
+  // Snapshot of a GLB 250 (EQB) in the Mercedes-Benz 2020 integration (13 Dec 2026)
+  const DEV = "demo-glb";
+  const V = "sensor.w1n0000000a000000_";
+  const A = "aussenbereich_glb_250_";
+  const S = (id, state, attrs = {}) => ({ entity_id: id, state: String(state), attributes: attrs, last_updated: new Date().toISOString() });
+
+  // [entity_id, translation_key]
+  const REG = [
+    [V + "state_of_charge", "soc"], [V + "range_electric", "rangeelectrickm"], [V + "predicted_range_at_max_soc", "chargingpredictionmaxsocrange"],
+    [V + "charging_status", "chargingstatus"], [V + "charging_power", "chargingpowerkw"], [V + "end_of_charge", "endofchargetime"],
+    [V + "lock", "lock"], ["binary_sensor.w1n0000000a000000_charging_active", "chargingactive"],
+    ["binary_sensor.w1n0000000a000000_preclimate_status", "preclimatestatus"], ["binary_sensor.w1n0000000a000000_windows_closed", "windowstatusoverall"],
+    ["binary_sensor.w1n0000000a000000_deck_lid", "decklidstatus"], ["sensor." + A + "car", "car"], ["lock." + A + "lock", "lock"],
+    ["button." + A + "preclimate_start", "btn_preheat_start_now"], ["button." + A + "preclimate_stop", "btn_preheat_stop_now"],
+    ["number." + A + "target_state_of_charge", "max_soc"], ["switch." + A + "vorklimatisierung", "precond"],
+  ];
+
+  function baseStates() {
+    const st = {};
+    const put = (s) => (st[s.entity_id] = s);
+    put(S(V + "state_of_charge", 90, { unit_of_measurement: "%", device_class: "battery", maxSoc: "90", friendly_name: "GLB 250 State of Charge" }));
+    put(S(V + "range_electric", 386, { unit_of_measurement: "km", device_class: "distance", friendly_name: "GLB 250 Range Electric" }));
+    put(S(V + "predicted_range_at_max_soc", 386, { unit_of_measurement: "km", device_class: "distance", friendly_name: "GLB 250 Predicted range at max SoC" }));
+    put(S(V + "charging_status", 1, { friendly_name: "GLB 250 Charging Status" }));
+    put(S(V + "charging_power", 0, { unit_of_measurement: "kW", device_class: "power", friendly_name: "GLB 250 Charging Power" }));
+    put(S(V + "end_of_charge", "unknown", { device_class: "timestamp", friendly_name: "GLB 250 End of charge" }));
+    put(S(V + "lock", 2, {
+      decklidstatus: 0, doorStatusOverall: 1, doorlockstatusvehicle: 2, doorstatusfrontleft: 0, doorstatusfrontright: 0,
+      doorstatusrearleft: 0, doorstatusrearright: 0, engineHoodStatus: 0, friendly_name: "GLB 250 Lock",
+    }));
+    put(S("binary_sensor.w1n0000000a000000_charging_active", "off", { device_class: "battery_charging", friendly_name: "GLB 250 Charging active" }));
+    put(S("binary_sensor.w1n0000000a000000_preclimate_status", "off", { precondActive: false, precondNow: 0, device_class: "running", friendly_name: "GLB 250 Preclimate Status" }));
+    put(S("binary_sensor.w1n0000000a000000_windows_closed", "on", {
+      windowstatusfrontleft: 2, windowstatusfrontright: 2, windowstatusrearleft: 2, windowstatusrearright: 2, friendly_name: "GLB 250 Windows Closed",
+    }));
+    put(S("binary_sensor.w1n0000000a000000_deck_lid", "off", { device_class: "opening", friendly_name: "GLB 250 Deck lid" }));
+    put(S("sensor." + A + "car", 1, { last_command_state: "", last_command_error_message: "", friendly_name: "GLB 250 Car" }));
+    put(S("lock." + A + "lock", "locked", { code_format: "^\\d{4}$", friendly_name: "GLB 250 Lock" }));
+    put(S("button." + A + "preclimate_start", "unknown", { friendly_name: "GLB 250 Preclimate start" }));
+    put(S("button." + A + "preclimate_stop", "unknown", { friendly_name: "GLB 250 Preclimate stop" }));
+    put(S("number." + A + "target_state_of_charge", "90.0", { min: 30, max: 100, step: 1, unit_of_measurement: "%", friendly_name: "GLB 250 Target state of charge" }));
+    put(S("switch." + A + "vorklimatisierung", "off", { friendly_name: "GLB 250 Vorklimatisierung" }));
+    return st;
+  }
+
+  function scenario(name) {
+    const st = baseStates();
+    const set = (id, state, attrs) => (st[id] = S(id, state, { ...st[id].attributes, ...(attrs || {}) }));
+    if (name === "charging") {
+      set(V + "state_of_charge", 47);
+      set(V + "range_electric", 201);
+      set(V + "charging_status", 0);
+      set(V + "charging_power", 10.6);
+      set(V + "end_of_charge", new Date(Date.now() + 3.4 * 3600e3).toISOString());
+      set("binary_sensor.w1n0000000a000000_charging_active", "on");
+      set("number." + A + "target_state_of_charge", "80.0");
+      set(V + "predicted_range_at_max_soc", 343);
+    }
+    if (name === "open") {
+      set("lock." + A + "lock", "unlocked");
+      set(V + "lock", 0, { doorlockstatusvehicle: 0, doorstatusfrontleft: 1, decklidstatus: 1, doorStatusOverall: 0 });
+      set("binary_sensor.w1n0000000a000000_windows_closed", "off", { windowstatusrearright: 1 });
+      set("binary_sensor.w1n0000000a000000_deck_lid", "on");
+      set(V + "state_of_charge", 18);
+      set(V + "range_electric", 72);
+      set(V + "charging_status", 3);
+    }
+    if (name === "climate") {
+      set("binary_sensor.w1n0000000a000000_preclimate_status", "on", { precondActive: true, precondNow: 1 });
+      set("switch." + A + "vorklimatisierung", "on");
+      set(V + "state_of_charge", 64);
+      set(V + "range_electric", 262);
+      set(V + "predicted_range_at_max_soc", 368);
+      set(V + "charging_status", 3);
+    }
+    if (name === "unavailable") for (const id of Object.keys(st)) st[id] = S(id, "unavailable", st[id].attributes);
+    return st;
+  }
+
+  const log = (m) => (document.getElementById("log").textContent = `${new Date().toLocaleTimeString()}  ${m}\n` + document.getElementById("log").textContent);
+
+  let states = scenario("real");
+  let lang = "de";
+  const cards = [];
+
+  function hass() {
+    return {
+      states,
+      language: lang,
+      locale: { language: lang },
+      devices: { [DEV]: { id: DEV, name: "S-MB 250E", name_by_user: null, manufacturer: "Mercedes Benz", model: "GLB 250 elektrisch" } },
+      entities: Object.fromEntries(REG.map(([id, tk]) => [id, { entity_id: id, device_id: DEV, platform: "mbapi2020", translation_key: tk }])),
+      callService: async (domain, service, data) => {
+        log(`${domain}.${service} ${JSON.stringify(data)}`);
+        const id = data.entity_id;
+        const later = (fn, ms = 2500) => setTimeout(() => { fn(); push(); }, ms);
+        const set = (eid, state, attrs) => (states = { ...states, [eid]: S(eid, state, { ...states[eid].attributes, ...(attrs || {}) }) });
+        if (domain === "lock" && service === "unlock" && document.getElementById("scenario").value === "pin" && !data.code) {
+          throw new Error("PIN required for unlocking");
+        }
+        if (domain === "lock") later(() => {
+          set(id, service === "lock" ? "locked" : "unlocked");
+          set(V + "lock", service === "lock" ? 2 : 0, { doorlockstatusvehicle: service === "lock" ? 2 : 0 });
+        });
+        if (domain === "number") later(() => set(id, Number(data.value).toFixed(1)), 1500);
+        if (domain === "button") later(() => {
+          const on = id.endsWith("_start");
+          set("binary_sensor.w1n0000000a000000_preclimate_status", on ? "on" : "off", { precondActive: on, precondNow: on ? 1 : 0 });
+          set("switch." + A + "vorklimatisierung", on ? "on" : "off");
+        }, 4000);
+      },
+    };
+  }
+
+  function push() {
+    const h = hass();
+    cards.forEach((c) => (c.hass = h));
+  }
+
+  function mount(slot, config) {
+    const el = document.createElement("mercedes-ev-card");
+    el.setConfig(config);
+    document.getElementById(slot).appendChild(el);
+    el.addEventListener("hass-more-info", (e) => log(`more-info ${e.detail.entityId}`));
+    cards.push(el);
+  }
+
+  // photo is not part of the repository: put your own picture into images/ (see README)
+  mount("slot1", { type: "custom:mercedes-ev-card", image: "../images/glb250.webp" });
+  mount("slot2", { type: "custom:mercedes-ev-card", name: "GLB 250", show_target: true });
+  push();
+
+  document.getElementById("scenario").addEventListener("change", (e) => {
+    states = scenario(e.target.value);
+    push();
+  });
+  document.getElementById("lang").addEventListener("change", (e) => {
+    lang = e.target.value;
+    push();
+  });
+  document.getElementById("dark").addEventListener("change", (e) => document.body.classList.toggle("dark", e.target.checked));
+</script>
+</body>
+</html>
