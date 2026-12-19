@@ -7,11 +7,13 @@
  * Shows: state of charge, charge target, range, charging state,
  * pre-climatisation, lock state and open doors / windows / tailgate.
  * Controls: maximum state of charge, start/stop pre-climatisation, lock/unlock.
+ * Optional Fronius Wattpilot (integration "Fronius Wattpilot Flex"): start/stop
+ * charging, mode PV surplus / fast / slow, home battery threshold for PV surplus.
  *
  * No build step, no external dependencies.
  */
 
-const CARD_VERSION = "1.1.1";
+const CARD_VERSION = "1.2.0";
 const PLATFORM = "mbapi2020";
 const PENDING_MS = 90 * 1000; // car commands can take a while to be confirmed
 
@@ -36,6 +38,26 @@ const ROLES = {
   car: ["sensor", "car", /_car$/],
 };
 
+// Fronius Wattpilot (integration "Fronius Wattpilot Flex", wattpilot_flex)
+const WB_PLATFORM = "wattpilot_flex";
+const WB_PENDING_MS = 30 * 1000;
+const WB_ROLES = {
+  wb_mode: ["select", "lmo", /_(lademodus|charging_mode)$/],
+  wb_pv: ["switch", "fup", /_(pv_uberschuss|pv_surplus)$/],
+  wb_current: ["number", "amp", /_(maximaler_ladestrom|max_charging_current)$/],
+  wb_current_preset: ["select", "amp_preset", /_(ladestrom_voreinstellung|charging_current_preset)$/],
+  wb_battery: ["number", "fam", /_(pv_batterie_schwelle|pv_battery_threshold)$/],
+  wb_start: ["button", "frc0", /_(laden_starten|start_charging)$/],
+  wb_stop: ["button", "frc1", /_(laden_stoppen|stop_charging)$/],
+  wb_status: ["sensor", "car", /_(fahrzeugstatus|car_state)$/],
+  wb_plug: ["sensor", "car_connected", /_(fahrzeug_verbunden|car_connected)$/],
+  wb_reason: ["sensor", "modelstatus", /_(ladegrund|charging_reason)$/],
+  wb_power: ["sensor", "nrg", /_(ladeleistung|charging_power)$/],
+  wb_energy: ["sensor", "wh", /_(geladen_aktuelle_verbindung|energy_since_connected)$/],
+};
+/** 3-phase power at 400 V, as the Wattpilot app labels it: 16 A → 11 kW, 6 A → 4.2 kW */
+const kwOf = (amps) => Math.round(Math.sqrt(3) * 400 * amps / 100) / 10;
+
 const COLORS = {
   ok: "#43a047",
   low: "#fb8c00",
@@ -59,6 +81,10 @@ const ICONS = {
   minus: "M19,13H5V11H19V13Z",
   plus: "M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z",
   road: "M11,16H13V20H11M11,10H13V14H11M11,4H13V8H11M4,22H20V2H4V22Z",
+  play: "M8,5.14V19.14L19,12.14L8,5.14Z",
+  sun: "M12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,2L14.39,5.42C13.65,5.15 12.84,5 12,5C11.16,5 10.35,5.15 9.61,5.42L12,2M3.34,7L7.5,6.65C6.9,7.16 6.36,7.78 5.94,8.5C5.5,9.24 5.25,10 5.11,10.79L3.34,7M3.36,17L5.12,13.23C5.26,14 5.53,14.78 5.95,15.5C6.37,16.24 6.91,16.86 7.5,17.37L3.36,17M20.65,7L18.88,10.79C18.74,10 18.47,9.23 18.05,8.5C17.63,7.78 17.1,7.15 16.5,6.64L20.65,7M20.64,17L16.5,17.36C17.09,16.85 17.62,16.22 18.04,15.5C18.46,14.77 18.73,14 18.87,13.21L20.64,17M12,22L9.59,18.56C10.33,18.83 11.14,19 12,19C12.82,19 13.63,18.83 14.37,18.56L12,22Z",
+  battery: "M16,20H8V6H16M16.67,4H15V2H9V4H7.33A1.33,1.33 0 0,0 6,5.33V20.67C6,21.4 6.6,22 7.33,22H16.67A1.33,1.33 0 0,0 18,20.67V5.33C18,4.6 17.4,4 16.67,4Z",
+  ev: "M19.77,7.23L19.78,7.22L16.06,3.5L15,4.56L17.11,6.67C16.17,7.03 15.5,7.93 15.5,9A2.5,2.5 0 0,0 18,11.5C18.36,11.5 18.69,11.42 19,11.29V18.5A1,1 0 0,1 18,19.5A1,1 0 0,1 17,18.5V14A2,2 0 0,0 15,12H14V5A2,2 0 0,0 12,3H6A2,2 0 0,0 4,5V21H14V13.5H15.5V18.5A2.5,2.5 0 0,0 18,21A2.5,2.5 0 0,0 20.5,18.5V9C20.5,8.31 20.22,7.68 19.77,7.23M18,10A1,1 0 0,1 17,9A1,1 0 0,1 18,8A1,1 0 0,1 19,9A1,1 0 0,1 18,10M8,18V13.5H6L10,6V11H12L8,18Z",
   target: "M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4M12,6A6,6 0 0,0 6,12A6,6 0 0,0 12,18A6,6 0 0,0 18,12A6,6 0 0,0 12,6M12,8A4,4 0 0,1 16,12A4,4 0 0,1 12,16A4,4 0 0,1 8,12A4,4 0 0,1 12,8Z",
 };
 
@@ -100,6 +126,43 @@ const I18N = {
     pin_ok: "Entriegeln",
     cancel: "Abbrechen",
     failed: "Befehl fehlgeschlagen",
+    wallbox: "Wallbox",
+    wb_start: "Laden starten",
+    wb_stop: "Laden stoppen",
+    wb_starting: "Wird gestartet …",
+    wb_stopping: "Wird gestoppt …",
+    wb_no_car: "Kein Auto angesteckt",
+    wb_modes: { pv: "PV", fast: "Schnell", slow: "Langsam" },
+    wb_pv_sub: "Überschuss",
+    wb_mode_desc: {
+      pv: "Lädt nur mit Solarstrom, der sonst ins Netz ginge",
+      fast: "Lädt sofort mit voller Leistung ({a} A, 3-phasig)",
+      slow: "Lädt sofort mit reduzierter Leistung ({a} A, 3-phasig)",
+      other: "Eigene Einstellung der Wallbox ({m}) – zum Umschalten Modus wählen",
+      pending: "Wird an die Wallbox übertragen …",
+    },
+    wb_lmo: { default: "Standard", eco: "Eco", next_trip: "Nächste Fahrt" },
+    wb_battery: "Hausspeicher-Mindeststand",
+    wb_battery_desc: "PV-Laden startet erst ab diesem Ladestand des Hausspeichers",
+    wb_battery_pending: "Wird an die Wallbox übertragen …",
+    wb_state: { idle: "Bereit", charging: "Lädt", wait_car: "Wartet auf das Auto", complete: "Ladung beendet", error: "Fehler", unknown: "Unbekannt" },
+    wb_reason: {
+      chargingbecausepvsurplus: "Lädt mit PV-Überschuss",
+      chargingbecausedischargingpvbattery: "Lädt aus dem Hausspeicher",
+      chargingbecauseforcestateon: "Laden erzwungen",
+      notchargingbecauseforcestateoff: "Manuell gestoppt",
+      notchargingbecauseovertemperature: "Pausiert: zu heiß",
+      notchargingbecausescheduler: "Pausiert: Ladezeitplan",
+      notchargingbecauseenergylimit: "Energielimit erreicht",
+      notchargingbecauseaccesscontrolwait: "Wartet auf Freigabe",
+      notchargingbecauseminpauseduration: "Pausiert: Mindestpause",
+      notchargingbecausephaseswitch: "Phasen werden umgeschaltet",
+      notchargingbecauseloadmanagementdoesntwant: "Pausiert: Lastmanagement",
+      notchargingbecauseerror: "Fehler der Wallbox",
+      notchargingbecauseunbalancedload: "Pausiert: Schieflast",
+      notchargingbecausegridmonitoring: "Pausiert: Netzüberwachung",
+    },
+    wb_wait_pv: "Wartet auf PV-Überschuss",
     parts: {
       door_fl: "Tür vorne links", door_fr: "Tür vorne rechts", door_rl: "Tür hinten links", door_rr: "Tür hinten rechts",
       win_fl: "Fenster vorne links", win_fr: "Fenster vorne rechts", win_rl: "Fenster hinten links", win_rr: "Fenster hinten rechts",
@@ -115,6 +178,11 @@ const I18N = {
       target_step: "Schrittweite des Reglers",
       confirm_unlock: "Entriegeln bestätigen lassen",
       ask_pin: "PIN beim Entriegeln abfragen",
+      wallbox: "Wallbox (Fronius Wattpilot)",
+      show_wallbox: "Wallbox anzeigen",
+      wallbox_fast_current: "Ladestrom „Schnell“",
+      wallbox_slow_current: "Ladestrom „Langsam“",
+      wallbox_battery_step: "Schrittweite Hausspeicher",
       entities: "Entitäten einzeln festlegen",
     },
   },
@@ -155,6 +223,43 @@ const I18N = {
     pin_ok: "Unlock",
     cancel: "Cancel",
     failed: "Command failed",
+    wallbox: "Wallbox",
+    wb_start: "Start charging",
+    wb_stop: "Stop charging",
+    wb_starting: "Starting …",
+    wb_stopping: "Stopping …",
+    wb_no_car: "No car plugged in",
+    wb_modes: { pv: "PV", fast: "Fast", slow: "Slow" },
+    wb_pv_sub: "surplus",
+    wb_mode_desc: {
+      pv: "Charges only with solar power that would otherwise go to the grid",
+      fast: "Charges right away at full power ({a} A, 3-phase)",
+      slow: "Charges right away at reduced power ({a} A, 3-phase)",
+      other: "Custom wallbox setting ({m}) – pick a mode to switch",
+      pending: "Sending to the wallbox …",
+    },
+    wb_lmo: { default: "Default", eco: "Eco", next_trip: "Next trip" },
+    wb_battery: "Home battery minimum",
+    wb_battery_desc: "PV charging starts only once the home battery reaches this level",
+    wb_battery_pending: "Sending to the wallbox …",
+    wb_state: { idle: "Ready", charging: "Charging", wait_car: "Waiting for the car", complete: "Charging finished", error: "Error", unknown: "Unknown" },
+    wb_reason: {
+      chargingbecausepvsurplus: "Charging with PV surplus",
+      chargingbecausedischargingpvbattery: "Charging from the home battery",
+      chargingbecauseforcestateon: "Charging forced",
+      notchargingbecauseforcestateoff: "Stopped manually",
+      notchargingbecauseovertemperature: "Paused: too hot",
+      notchargingbecausescheduler: "Paused: schedule",
+      notchargingbecauseenergylimit: "Energy limit reached",
+      notchargingbecauseaccesscontrolwait: "Waiting for authorisation",
+      notchargingbecauseminpauseduration: "Paused: minimum pause",
+      notchargingbecausephaseswitch: "Switching phases",
+      notchargingbecauseloadmanagementdoesntwant: "Paused: load management",
+      notchargingbecauseerror: "Wallbox error",
+      notchargingbecauseunbalancedload: "Paused: unbalanced load",
+      notchargingbecausegridmonitoring: "Paused: grid monitoring",
+    },
+    wb_wait_pv: "Waiting for PV surplus",
     parts: {
       door_fl: "Front left door", door_fr: "Front right door", door_rl: "Rear left door", door_rr: "Rear right door",
       win_fl: "Front left window", win_fr: "Front right window", win_rl: "Rear left window", win_rr: "Rear right window",
@@ -170,6 +275,11 @@ const I18N = {
       target_step: "Slider step",
       confirm_unlock: "Confirm before unlocking",
       ask_pin: "Ask for PIN when unlocking",
+      wallbox: "Wallbox (Fronius Wattpilot)",
+      show_wallbox: "Show wallbox",
+      wallbox_fast_current: "Current for “Fast”",
+      wallbox_slow_current: "Current for “Slow”",
+      wallbox_battery_step: "Home battery step",
       entities: "Override entities",
     },
   },
@@ -181,6 +291,10 @@ const DEFAULTS = {
   confirm_unlock: true,
   ask_pin: false,
   target_step: 10,
+  show_wallbox: true,
+  wallbox_fast_current: 16,
+  wallbox_slow_current: 6,
+  wallbox_battery_step: 5,
 };
 
 /* ---------------------------------------------------------------- helpers */
@@ -288,7 +402,8 @@ class MercedesEvCard extends HTMLElement {
   }
 
   getCardSize() {
-    return this._config?.show_controls === false ? 3 : 5;
+    if (this._config?.show_controls === false) return 3;
+    return this._wallbox ? 8 : 5;
   }
 
   getGridOptions() {
@@ -320,26 +435,37 @@ class MercedesEvCard extends HTMLElement {
     return ents.find((e) => e.entity_id.startsWith("lock."))?.device_id;
   }
 
+  /** first device of the Wattpilot integration (or config `wallbox`) */
+  _findWallbox() {
+    const cfg = this._config || {};
+    if (cfg.wallbox) return cfg.wallbox;
+    return Object.values(this._hass.entities || {}).find((e) => e.platform === WB_PLATFORM && e.device_id && e.entity_id.startsWith("select."))?.device_id;
+  }
+
+  /** assign entities to roles: first by translation key (stable), then by entity id pattern */
+  _matchRoles(list, roles, result) {
+    for (const pass of [0, 1]) {
+      for (const [role, [domain, key, re]] of Object.entries(roles)) {
+        if (result[role]) continue;
+        const hit = list.find((e) => {
+          if (!e.entity_id.startsWith(domain + ".")) return false;
+          return pass === 0 ? e.translation_key === key : re.test(e.entity_id);
+        });
+        if (hit) result[role] = hit.entity_id;
+      }
+    }
+  }
+
   _resolveEntities() {
     const hass = this._hass;
     const result = {};
     if (!hass || !this._config) return result;
     const device = this._findDevice();
     this._device = device;
-    if (device) {
-      const list = this._entitiesOf(device);
-      // first by translation key (stable), then by entity id pattern
-      for (const pass of [0, 1]) {
-        for (const [role, [domain, key, re]] of Object.entries(ROLES)) {
-          if (result[role]) continue;
-          const hit = list.find((e) => {
-            if (!e.entity_id.startsWith(domain + ".")) return false;
-            return pass === 0 ? e.translation_key === key : re.test(e.entity_id);
-          });
-          if (hit) result[role] = hit.entity_id;
-        }
-      }
-    }
+    if (device) this._matchRoles(this._entitiesOf(device), ROLES, result);
+    const wallbox = this._config.show_wallbox === false ? null : this._findWallbox();
+    this._wallbox = wallbox;
+    if (wallbox) this._matchRoles(this._entitiesOf(wallbox), WB_ROLES, result);
     for (const [role, id] of Object.entries(this._config.entities || {})) if (id) result[role] = id;
     this._entities = result;
     return result;
@@ -444,6 +570,71 @@ class MercedesEvCard extends HTMLElement {
     };
   }
 
+  /** current wallbox charging current: number entity, else the preset select */
+  _wbCurrent() {
+    return num(this._state("wb_current")) ?? num(this._state("wb_current_preset"));
+  }
+
+  /** "pv", "fast", "slow" or null (any other combination set in the app) */
+  _wbModeActual() {
+    const lmo = this._state("wb_mode");
+    if (!usable(lmo)) return null;
+    const c = this._config;
+    const amp = this._wbCurrent();
+    if (lmo.state === "eco" && this._state("wb_pv")?.state !== "off") return "pv";
+    if (lmo.state === "default" && amp != null) {
+      if (amp >= Number(c.wallbox_fast_current)) return "fast";
+      if (amp <= Number(c.wallbox_slow_current)) return "slow";
+    }
+    return null;
+  }
+
+  _wbData() {
+    if (!this._wallbox || !this._state("wb_mode")) return null;
+    const status = this._state("wb_status");
+    const plug = this._state("wb_plug");
+    const reason = this._state("wb_reason");
+    const charging = usable(status) ? status.state === "charging" : usable(plug) && plug.state === "charging";
+    // go-e / Wattpilot car state: idle = no car plugged in
+    const noCar = usable(plug) ? plug.state === "no_car" : usable(status) && status.state === "idle";
+    const mode = this._withPending("wb_mode", this._wbModeActual());
+    const charge = this._withPending("wb_charge", charging);
+    const battery = this._withPending("wb_battery", num(this._state("wb_battery")));
+    return {
+      available: usable(this._state("wb_mode")),
+      mode: mode.value,
+      modePending: mode.pending,
+      lmo: this._state("wb_mode")?.state,
+      amp: this._wbCurrent(),
+      charging: charge.value,
+      chargePending: charge.pending,
+      noCar,
+      status: usable(status) ? status.state : null,
+      reason: usable(reason) ? reason.state : null,
+      power: num(this._state("wb_power")),
+      energy: num(this._state("wb_energy")),
+      battery: battery.value,
+      batteryPending: battery.pending,
+    };
+  }
+
+  /** status text of the wallbox: why it charges or not, power, energy */
+  _wbLine(w) {
+    const t = this._t;
+    if (!w.available) return t.unavailable;
+    if (w.noCar) return t.wb_no_car;
+    let text = (w.reason && t.wb_reason[w.reason]) || "";
+    if (!text) {
+      // Eco mode without surplus reports a fallback / tariff reason
+      if (!w.charging && w.mode === "pv" && /fallback|awattar/.test(w.reason || "")) text = t.wb_wait_pv;
+      else text = t.wb_state[w.status] || (w.charging ? t.charging : "");
+    }
+    const extra = [];
+    if (w.charging && w.power > 0) extra.push(`${this._fmt(w.power, 1)} kW`);
+    if (w.energy > 0) extra.push(`${this._fmt(w.energy, 1)} kWh`);
+    return [text, ...extra].filter(Boolean).join(" · ");
+  }
+
   /* --------------------------------------------------------- formatting */
 
   _fmt(v, digits = 0) {
@@ -470,7 +661,7 @@ class MercedesEvCard extends HTMLElement {
   _call(role, service, data = {}) {
     const id = this._entities[role];
     if (!id) return Promise.resolve();
-    this._cmdAt = Date.now();
+    if (!role.startsWith("wb_")) this._cmdAt = Date.now(); // the car sensor reports only car commands
     this._error = null;
     return this._hass.callService(id.split(".")[0], service, { entity_id: id, ...data });
   }
@@ -508,6 +699,48 @@ class MercedesEvCard extends HTMLElement {
       ? this._call(btn, "press")
       : this._call("precond_switch", on ? "turn_on" : "turn_off");
     p.catch((e) => this._fail("climate", e));
+    this._render();
+  }
+
+  _setWbCurrent(amps) {
+    if (this._entities.wb_current) return this._call("wb_current", "set_value", { value: amps });
+    const preset = this._state("wb_current_preset");
+    const opts = (preset?.attributes.options || []).map(Number).filter(Number.isFinite);
+    if (!opts.length) return Promise.resolve();
+    // nearest preset at or below the wanted current
+    const opt = opts.filter((o) => o <= amps).sort((a, b) => b - a)[0] ?? Math.min(...opts);
+    return this._call("wb_current_preset", "select_option", { option: String(opt) });
+  }
+
+  /** pv: Eco + PV surplus at full current · fast / slow: Default mode at the configured current */
+  async _setWbMode(mode) {
+    const c = this._config;
+    this._pending.wb_mode = { value: mode, until: Date.now() + WB_PENDING_MS };
+    this._render();
+    try {
+      const amps = Number(mode === "slow" ? c.wallbox_slow_current : c.wallbox_fast_current);
+      if (this._wbCurrent() !== amps) await this._setWbCurrent(amps);
+      if (mode === "pv") {
+        if (this._state("wb_pv")?.state !== "on") await this._call("wb_pv", "turn_on");
+        await this._call("wb_mode", "select_option", { option: "eco" });
+      } else {
+        await this._call("wb_mode", "select_option", { option: "default" });
+      }
+    } catch (e) {
+      this._fail("wb_mode", e);
+    }
+  }
+
+  _toggleWbCharge(charging) {
+    const start = !charging;
+    this._pending.wb_charge = { value: start, until: Date.now() + WB_PENDING_MS };
+    this._call(start ? "wb_start" : "wb_stop", "press").catch((e) => this._fail("wb_charge", e));
+    this._render();
+  }
+
+  _setWbBattery(value) {
+    this._pending.wb_battery = { value, until: Date.now() + WB_PENDING_MS };
+    this._call("wb_battery", "set_value", { value }).catch((e) => this._fail("wb_battery", e));
     this._render();
   }
 
@@ -681,26 +914,11 @@ class MercedesEvCard extends HTMLElement {
       const a = maxSt.attributes;
       const step = Math.max(Number(a.step) || 1, Number(c.target_step) || 1);
       const min = Math.ceil(Number(a.min ?? 50) / step) * step;
-      const max = Number(a.max ?? 100);
-      const val = clamp(d.max ?? max, min, max);
-      const dis = usable(maxSt) ? "" : " disabled";
-      rows.push(`
-        <div class="ctrl">
-          <div class="ctrl-head">
-            <span class="ctrl-icon" style="--c:${COLORS.charge}">${svgIcon(ICONS.target, 18)}</span>
-            <div class="ctrl-text">
-              <div class="ctrl-label">${esc(t.max_soc)}</div>
-              <div class="ctrl-desc${d.maxPending ? " pending" : ""}">${esc(d.maxPending ? t.max_soc_pending : t.max_soc_desc)}</div>
-            </div>
-            <div class="ctrl-value"><span class="max-val">${esc(this._fmt(val))}</span> %</div>
-          </div>
-          <div class="slider-row">
-            <button class="icon-btn max-dec" aria-label="−"${dis}>${svgIcon(ICONS.minus, 18)}</button>
-            <input class="slider" type="range" min="${min}" max="${max}" step="${step}" value="${val}" aria-label="${esc(t.max_soc)}"
-              style="--p:${((val - min) / (max - min || 1)) * 100}%"${dis}>
-            <button class="icon-btn max-inc" aria-label="+"${dis}>${svgIcon(ICONS.plus, 18)}</button>
-          </div>
-        </div>`);
+      rows.push(this._sliderCtrl({
+        key: "max_soc", st: maxSt, icon: ICONS.target, color: COLORS.charge,
+        label: t.max_soc, desc: d.maxPending ? t.max_soc_pending : t.max_soc_desc, pending: d.maxPending,
+        min, max: Number(a.max ?? 100), step, value: d.max,
+      }));
     }
 
     // lock + climate tiles
@@ -747,6 +965,10 @@ class MercedesEvCard extends HTMLElement {
     }
     if (tiles.length) rows.push(`<div class="tiles">${tiles.join("")}</div>`);
 
+    // wallbox
+    const w = c.show_wallbox ? this._wbData() : null;
+    if (w) rows.push(this._renderWallbox(w));
+
     // PIN prompt for unlocking
     if (this._pin) {
       rows.push(`
@@ -761,6 +983,94 @@ class MercedesEvCard extends HTMLElement {
     return `<div class="controls">${rows.join("")}</div>`;
   }
 
+  /** labelled slider with − / + buttons; committed in _bind via data-slider */
+  _sliderCtrl({ key, st, icon, color, label, desc, pending, min, max, step, value, unit = "%" }) {
+    const val = clamp(value ?? max, min, max);
+    const dis = usable(st) ? "" : " disabled";
+    return `
+        <div class="ctrl" data-slider="${key}" style="--c:${color}">
+          <div class="ctrl-head">
+            <span class="ctrl-icon">${svgIcon(icon, 18)}</span>
+            <div class="ctrl-text">
+              <div class="ctrl-label">${esc(label)}</div>
+              <div class="ctrl-desc${pending ? " pending" : ""}">${esc(desc)}</div>
+            </div>
+            <div class="ctrl-value"><span class="val">${esc(this._fmt(val))}</span> ${esc(unit)}</div>
+          </div>
+          <div class="slider-row">
+            <button class="icon-btn dec" aria-label="−"${dis}>${svgIcon(ICONS.minus, 18)}</button>
+            <input class="slider" type="range" min="${min}" max="${max}" step="${step}" value="${val}" aria-label="${esc(label)}"
+              style="--p:${((val - min) / (max - min || 1)) * 100}%"${dis}>
+            <button class="icon-btn inc" aria-label="+"${dis}>${svgIcon(ICONS.plus, 18)}</button>
+          </div>
+        </div>`;
+  }
+
+  /** Fronius Wattpilot: start / stop, charging mode, home battery threshold for PV surplus */
+  _renderWallbox(w) {
+    const t = this._t;
+    const c = this._config;
+    const fast = Number(c.wallbox_fast_current);
+    const slow = Number(c.wallbox_slow_current);
+    const kw = (a) => { const v = kwOf(a); return `${this._fmt(v >= 10 ? Math.round(v) : v, 1)} kW`; };
+
+    // one button: stop while charging, start otherwise
+    const canStart = this._entities.wb_start && this._entities.wb_stop && w.available && !w.noCar;
+    const on = w.charging;
+    let btnLabel = on ? t.wb_stop : t.wb_start;
+    if (w.chargePending) btnLabel = on ? t.wb_starting : t.wb_stopping;
+    const btnColor = on ? COLORS.critical : COLORS.charge;
+    const button = `
+          <button class="wb-btn${on ? " stop" : ""}" style="--c:${btnColor}"${canStart && !w.chargePending ? "" : " disabled"}>
+            ${svgIcon(on ? ICONS.stop : ICONS.play, 16)}<span>${esc(btnLabel)}</span>
+          </button>`;
+
+    const modes = [
+      ["pv", t.wb_modes.pv, t.wb_pv_sub],
+      ["fast", t.wb_modes.fast, kw(fast)],
+      ["slow", t.wb_modes.slow, kw(slow)],
+    ];
+    const seg = modes.map(([k, label, sub]) => `
+            <button class="seg-btn${w.mode === k ? " active" : ""}" data-mode="${k}" aria-pressed="${w.mode === k}"${w.available ? "" : " disabled"}>
+              <b>${k === "pv" ? svgIcon(ICONS.sun, 14) : ""}${esc(label)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}
+            </button>`).join("");
+    let desc;
+    if (w.modePending) desc = t.wb_mode_desc.pending;
+    else if (w.mode) desc = t.wb_mode_desc[w.mode].replace("{a}", this._fmt(w.mode === "slow" ? slow : fast));
+    else {
+      const m = [t.wb_lmo[w.lmo] || w.lmo, w.amp != null ? `${this._fmt(w.amp)} A` : ""].filter(Boolean).join(", ");
+      desc = t.wb_mode_desc.other.replace("{m}", m);
+    }
+
+    let battery = "";
+    const batSt = this._state("wb_battery");
+    if (w.mode === "pv" && batSt) {
+      const a = batSt.attributes;
+      const step = Math.max(Number(a.step) || 1, Number(c.wallbox_battery_step) || 1);
+      battery = this._sliderCtrl({
+        key: "wb_battery", st: batSt, icon: ICONS.battery, color: COLORS.ok,
+        label: t.wb_battery, desc: w.batteryPending ? t.wb_battery_pending : t.wb_battery_desc, pending: w.batteryPending,
+        min: Number(a.min ?? 0), max: Number(a.max ?? 100), step, value: w.battery,
+      });
+    }
+
+    const statusColor = w.charging ? COLORS.charge : w.noCar || !w.available ? "#9e9e9e" : COLORS.ok;
+    return `
+        <div class="wallbox">
+          <div class="ctrl-head">
+            <span class="ctrl-icon${w.charging ? " pulse" : ""}" style="--c:${statusColor}" data-entity="${esc(this._entities.wb_status || this._entities.wb_plug || "")}" role="button" tabindex="0">${svgIcon(w.charging ? ICONS.bolt : ICONS.ev, 18)}</span>
+            <div class="ctrl-text">
+              <div class="ctrl-label">${esc(t.wallbox)}</div>
+              <div class="ctrl-desc">${esc(this._wbLine(w))}</div>
+            </div>
+            ${button}
+          </div>
+          <div class="seg" role="group" aria-label="${esc(t.wallbox)}">${seg}</div>
+          <div class="seg-desc${w.modePending ? " pending" : ""}">${esc(desc)}</div>
+          ${battery}
+        </div>`;
+  }
+
   _bind() {
     const root = this.shadowRoot;
     root.querySelectorAll("[data-entity]").forEach((el) => {
@@ -771,9 +1081,10 @@ class MercedesEvCard extends HTMLElement {
       });
     });
 
-    const slider = root.querySelector(".slider");
-    if (slider) {
-      const label = root.querySelector(".max-val");
+    root.querySelectorAll("[data-slider]").forEach((ctrl) => {
+      const key = ctrl.dataset.slider;
+      const slider = ctrl.querySelector(".slider");
+      const label = ctrl.querySelector(".val");
       const min = Number(slider.min);
       const max = Number(slider.max);
       const step = Number(slider.step) || 1;
@@ -781,11 +1092,13 @@ class MercedesEvCard extends HTMLElement {
         label.textContent = this._fmt(Number(slider.value));
         slider.style.setProperty("--p", `${((slider.value - min) / (max - min || 1)) * 100}%`);
       };
+      const current = () => (key === "max_soc" ? this._data().max : this._wbData()?.battery);
       const commit = (v) => {
         this._busy = false;
         const value = clamp(Math.round(Number(v) / step) * step, min, max);
-        if (value !== this._data().max) this._setMaxSoc(value);
-        else this._render();
+        if (value === current()) return this._render();
+        if (key === "max_soc") this._setMaxSoc(value);
+        else this._setWbBattery(value);
       };
       slider.addEventListener("pointerdown", () => (this._busy = true));
       slider.addEventListener("input", () => {
@@ -796,9 +1109,16 @@ class MercedesEvCard extends HTMLElement {
       slider.addEventListener("blur", () => {
         if (this._busy) commit(slider.value);
       });
-      root.querySelector(".max-dec")?.addEventListener("click", () => commit(Number(slider.value) - step));
-      root.querySelector(".max-inc")?.addEventListener("click", () => commit(Number(slider.value) + step));
-    }
+      ctrl.querySelector(".dec")?.addEventListener("click", () => commit(Number(slider.value) - step));
+      ctrl.querySelector(".inc")?.addEventListener("click", () => commit(Number(slider.value) + step));
+    });
+
+    root.querySelector(".wb-btn")?.addEventListener("click", () => this._toggleWbCharge(this._wbData()?.charging === true));
+    root.querySelectorAll(".seg-btn").forEach((b) =>
+      b.addEventListener("click", () => {
+        if (b.dataset.mode !== this._wbData()?.mode) this._setWbMode(b.dataset.mode);
+      }),
+    );
 
     root.querySelector(".tile.lock")?.addEventListener("click", () => {
       const d = this._data();
@@ -924,10 +1244,10 @@ const STYLES = `
   .ctrl-value { font-size: 18px; font-weight: 600; color: var(--primary-text-color); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .slider-row { display: flex; align-items: center; gap: 6px; padding-left: 38px; }
   .slider { flex: 1; min-width: 0; -webkit-appearance: none; appearance: none; height: 6px; border-radius: 3px; margin: 0; cursor: pointer;
-    background: linear-gradient(90deg, ${COLORS.charge} var(--p), var(--divider-color, #e0e0e0) var(--p)); }
+    background: linear-gradient(90deg, var(--c, ${COLORS.charge}) var(--p), var(--divider-color, #e0e0e0) var(--p)); }
   .slider::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #fff;
-    border: 2px solid ${COLORS.charge}; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
-  .slider::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 2px solid ${COLORS.charge}; }
+    border: 2px solid var(--c, ${COLORS.charge}); box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+  .slider::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 2px solid var(--c, ${COLORS.charge}); }
   .slider:disabled { opacity: .4; cursor: default; }
   .icon-btn { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer;
     color: var(--primary-text-color); background: var(--secondary-background-color, rgba(127,127,127,.1)); }
@@ -946,6 +1266,24 @@ const STYLES = `
   .tile-text { display: flex; flex-direction: column; min-width: 0; }
   .tile-text b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tile-text small { font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wallbox { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--divider-color, #e0e0e0); padding-top: 10px; }
+  .wallbox .ctrl-icon { cursor: pointer; }
+  .wallbox > .ctrl-head .ctrl-desc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wb-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px 7px 10px; border-radius: 18px; border: 0;
+    cursor: pointer; font-size: 13px; font-weight: 600; color: #fff; background: var(--c); white-space: nowrap; }
+  .wb-btn:disabled { cursor: default; color: var(--secondary-text-color); background: var(--secondary-background-color, rgba(127,127,127,.12)); }
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; border-radius: 12px;
+    background: var(--secondary-background-color, rgba(127,127,127,.1)); }
+  .seg-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 0; padding: 6px 4px;
+    border: 0; border-radius: 10px; cursor: pointer; color: var(--secondary-text-color); background: transparent; transition: background .15s, color .15s; }
+  .seg-btn b { display: inline-flex; align-items: center; gap: 3px; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .seg-btn small { font-size: 11px; }
+  .seg-btn.active { color: var(--primary-text-color); background: var(--card-background-color, #fff); box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+  .seg-btn.active b { color: ${COLORS.charge}; }
+  .seg-btn:disabled { cursor: default; opacity: .5; }
+  .seg-desc { font-size: 12px; color: var(--secondary-text-color); margin-top: -2px; }
+  .seg-desc.pending { color: ${COLORS.charge}; animation: pulse 1.4s ease-in-out infinite; }
+  .wallbox .ctrl { margin-top: 2px; }
   .pin { display: flex; gap: 6px; }
   .pin-input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px; font-size: 15px; letter-spacing: .2em;
     border: 1px solid var(--divider-color, #d0d0d0); background: var(--card-background-color, #fff); color: var(--primary-text-color); }
@@ -1013,6 +1351,25 @@ class MercedesEvCardEditor extends HTMLElement {
       { name: "target_step", selector: { number: { min: 1, max: 10, step: 1, mode: "box", unit_of_measurement: "%" } } },
       {
         type: "expandable",
+        name: "",
+        flatten: true,
+        title: labels.wallbox,
+        schema: [
+          { name: "show_wallbox", selector: { boolean: {} } },
+          { name: "wallbox", selector: { device: { integration: WB_PLATFORM } } },
+          {
+            type: "grid",
+            name: "",
+            schema: [
+              { name: "wallbox_fast_current", selector: { number: { min: 6, max: 32, step: 1, mode: "box", unit_of_measurement: "A" } } },
+              { name: "wallbox_slow_current", selector: { number: { min: 6, max: 32, step: 1, mode: "box", unit_of_measurement: "A" } } },
+            ],
+          },
+          { name: "wallbox_battery_step", selector: { number: { min: 1, max: 20, step: 1, mode: "box", unit_of_measurement: "%" } } },
+        ],
+      },
+      {
+        type: "expandable",
         name: "entities",
         title: labels.entities,
         schema: [
@@ -1031,6 +1388,16 @@ class MercedesEvCardEditor extends HTMLElement {
           ent("lock_sensor", "sensor"),
           ent("windows", "binary_sensor"),
           ent("deck_lid", "binary_sensor"),
+          ent("wb_mode", "select"),
+          ent("wb_pv", "switch"),
+          ent("wb_current", "number"),
+          ent("wb_battery", "number"),
+          ent("wb_start", "button"),
+          ent("wb_stop", "button"),
+          ent("wb_status", "sensor"),
+          ent("wb_plug", "sensor"),
+          ent("wb_reason", "sensor"),
+          ent("wb_power", "sensor"),
         ],
       },
     ];
@@ -1045,7 +1412,7 @@ window.customCards = window.customCards || [];
 window.customCards.push({
   type: "mercedes-ev-card",
   name: "Mercedes EV Card",
-  description: "Elektro-Mercedes (Mercedes-Benz 2020 Integration): Ladestand, max. Ladestand, Reichweite, Vorklimatisierung, Schloss, offene Türen und Fenster",
+  description: "Elektro-Mercedes (Mercedes-Benz 2020 Integration): Ladestand, max. Ladestand, Reichweite, Vorklimatisierung, Schloss, offene Türen und Fenster – optional mit Fronius Wattpilot",
   preview: true,
   documentationURL: "https://github.com/zulu101/ha-mercedes-ev-card",
 });

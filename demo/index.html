@@ -67,6 +67,17 @@
     ["number." + A + "target_state_of_charge", "max_soc"], ["switch." + A + "vorklimatisierung", "precond"],
   ];
 
+  // Fronius Wattpilot (integration "Fronius Wattpilot Flex")
+  const WB = "demo-wattpilot";
+  const W = "wattpilot_00000000_";
+  const WREG = [
+    ["select." + W + "lademodus", "lmo"], ["switch." + W + "pv_uberschuss", "fup"], ["number." + W + "maximaler_ladestrom", "amp"],
+    ["select." + W + "ladestrom_voreinstellung", "amp_preset"], ["number." + W + "pv_batterie_schwelle", "fam"],
+    ["button." + W + "laden_starten", "frc0"], ["button." + W + "laden_stoppen", "frc1"], ["sensor." + W + "fahrzeugstatus", "car"],
+    ["sensor." + W + "fahrzeug_verbunden", "car_connected"], ["sensor." + W + "ladegrund", "modelstatus"],
+    ["sensor." + W + "ladeleistung", "nrg"], ["sensor." + W + "geladen_aktuelle_verbindung", "wh"],
+  ];
+
   function baseStates() {
     const st = {};
     const put = (s) => (st[s.entity_id] = s);
@@ -92,6 +103,19 @@
     put(S("button." + A + "preclimate_stop", "unknown", { friendly_name: "GLB 250 Preclimate stop" }));
     put(S("number." + A + "target_state_of_charge", "90.0", { min: 30, max: 100, step: 1, unit_of_measurement: "%", friendly_name: "GLB 250 Target state of charge" }));
     put(S("switch." + A + "vorklimatisierung", "off", { friendly_name: "GLB 250 Vorklimatisierung" }));
+    // Wattpilot snapshot: Eco + PV surplus, car plugged in, waiting for surplus
+    put(S("select." + W + "lademodus", "eco", { options: ["default", "eco", "next_trip"] }));
+    put(S("switch." + W + "pv_uberschuss", "on"));
+    put(S("number." + W + "maximaler_ladestrom", "16", { min: 6, max: 16, step: 1, unit_of_measurement: "A" }));
+    put(S("select." + W + "ladestrom_voreinstellung", "16", { options: ["6", "10", "12", "14", "16"] }));
+    put(S("number." + W + "pv_batterie_schwelle", "20", { min: 0, max: 100, step: 1, unit_of_measurement: "%" }));
+    put(S("button." + W + "laden_starten", "unknown"));
+    put(S("button." + W + "laden_stoppen", "unknown"));
+    put(S("sensor." + W + "fahrzeugstatus", "complete"));
+    put(S("sensor." + W + "fahrzeug_verbunden", "complete"));
+    put(S("sensor." + W + "ladegrund", "notchargingbecausefallbackawattar"));
+    put(S("sensor." + W + "ladeleistung", "0.0", { unit_of_measurement: "kW" }));
+    put(S("sensor." + W + "geladen_aktuelle_verbindung", "12.4", { unit_of_measurement: "kWh" }));
     return st;
   }
 
@@ -107,6 +131,12 @@
       set("binary_sensor.w1n0000000a000000_charging_active", "on");
       set("number." + A + "target_state_of_charge", "80.0");
       set(V + "predicted_range_at_max_soc", 343);
+      set("select." + W + "lademodus", "default");
+      set("sensor." + W + "fahrzeugstatus", "charging");
+      set("sensor." + W + "fahrzeug_verbunden", "charging");
+      set("sensor." + W + "ladegrund", "chargingbecausefallbackdefault");
+      set("sensor." + W + "ladeleistung", "10.9");
+      set("sensor." + W + "geladen_aktuelle_verbindung", "6.2");
     }
     if (name === "open") {
       set("lock." + A + "lock", "unlocked");
@@ -116,6 +146,9 @@
       set(V + "state_of_charge", 18);
       set(V + "range_electric", 72);
       set(V + "charging_status", 3);
+      set("sensor." + W + "fahrzeugstatus", "idle");
+      set("sensor." + W + "fahrzeug_verbunden", "no_car");
+      set("sensor." + W + "geladen_aktuelle_verbindung", "0");
     }
     if (name === "climate") {
       set("binary_sensor.w1n0000000a000000_preclimate_status", "on", { precondActive: true, precondNow: 1 });
@@ -141,7 +174,10 @@
       language: lang,
       locale: { language: lang },
       devices: { [DEV]: { id: DEV, name: "S-MB 250E", name_by_user: null, manufacturer: "Mercedes Benz", model: "GLB 250 elektrisch" } },
-      entities: Object.fromEntries(REG.map(([id, tk]) => [id, { entity_id: id, device_id: DEV, platform: "mbapi2020", translation_key: tk }])),
+      entities: Object.fromEntries([
+        ...REG.map(([id, tk]) => [id, { entity_id: id, device_id: DEV, platform: "mbapi2020", translation_key: tk }]),
+        ...WREG.map(([id, tk]) => [id, { entity_id: id, device_id: WB, platform: "wattpilot_flex", translation_key: tk }]),
+      ]),
       callService: async (domain, service, data) => {
         log(`${domain}.${service} ${JSON.stringify(data)}`);
         const id = data.entity_id;
@@ -154,6 +190,36 @@
           set(id, service === "lock" ? "locked" : "unlocked");
           set(V + "lock", service === "lock" ? 2 : 0, { doorlockstatusvehicle: service === "lock" ? 2 : 0 });
         });
+        if (id.includes(W)) {
+          const start = () => {
+            const mode = states["select." + W + "lademodus"].state;
+            if (mode === "eco") return set("sensor." + W + "ladegrund", "notchargingbecausefallbackawattar"); // no surplus in the demo
+            const kw = Math.round(Math.sqrt(3) * 400 * Number(states["number." + W + "maximaler_ladestrom"].state) / 1000 * 0.98 * 10) / 10;
+            set("sensor." + W + "fahrzeugstatus", "charging");
+            set("sensor." + W + "fahrzeug_verbunden", "charging");
+            set("sensor." + W + "ladegrund", "chargingbecausefallbackdefault");
+            set("sensor." + W + "ladeleistung", kw.toFixed(1));
+          };
+          const stop = (reason) => {
+            set("sensor." + W + "fahrzeugstatus", "complete");
+            set("sensor." + W + "fahrzeug_verbunden", "complete");
+            set("sensor." + W + "ladegrund", reason);
+            set("sensor." + W + "ladeleistung", "0.0");
+          };
+          const plugged = states["sensor." + W + "fahrzeug_verbunden"].state !== "no_car";
+          later(() => {
+            if (domain === "number") set(id, String(data.value));
+            if (domain === "switch") set(id, service === "turn_on" ? "on" : "off");
+            if (domain === "select") {
+              set(id, data.option);
+              if (plugged && data.option === "default" && states["sensor." + W + "ladegrund"].state !== "notchargingbecauseforcestateoff") start();
+              if (plugged && data.option === "eco") stop("notchargingbecausefallbackawattar");
+            }
+            if (domain === "number" && id.endsWith("maximaler_ladestrom") && states["sensor." + W + "fahrzeugstatus"].state === "charging") start();
+            if (domain === "button" && plugged) id.endsWith("laden_stoppen") ? stop("notchargingbecauseforcestateoff") : start();
+          }, 1200);
+          return;
+        }
         if (domain === "number") later(() => set(id, Number(data.value).toFixed(1)), 1500);
         if (domain === "button") later(() => {
           const on = id.endsWith("_start");

@@ -15,6 +15,7 @@ Kompakte Lovelace-Karte für einen **elektrischen Mercedes-Benz** (z. B. GLB 250
 - **Maximalen Ladestand** per Schieberegler (oder − / +) einstellen, in 10-%-Schritten. Der Regler ist beschriftet („Maximaler Ladestand – bis zu diesem Wert lädt das Auto die Batterie“) und zeigt an, solange der neue Wert ans Fahrzeug übertragen wird.
 - **Verriegeln / Entriegeln**: Entriegeln mit Bestätigung (zweiter Tipp) und bei Bedarf PIN-Abfrage
 - **Vorklimatisierung starten / stoppen**
+- **Wallbox (optional, Fronius Wattpilot)**: siehe [Wallbox](#wallbox-fronius-wattpilot)
 
 Ausgelöste Befehle bleiben sichtbar („Wird entriegelt …“), bis das Fahrzeug den neuen Zustand meldet. Meldet die Integration einen fehlgeschlagenen Befehl, zeigt die Karte den Fehler an.
 
@@ -38,6 +39,35 @@ Integration **Mercedes-Benz 2020** (mbapi2020). Die Karte findet das Fahrzeug un
 | `windows` | `binary_sensor.…_windows_closed` (Attribute: einzelne Fenster) |
 | `deck_lid` | `binary_sensor.…_deck_lid` |
 | `car` | `sensor.…_car` (Fehlermeldungen von Befehlen) |
+
+### Wallbox (Fronius Wattpilot)
+
+Ist die Integration **[Fronius Wattpilot Flex](https://github.com/JimboHamez/ha_wattpilot_flex)** (`wattpilot_flex`) eingerichtet, zeigt die Karte unter der Fahrzeugsteuerung einen Wallbox-Bereich. Die Wallbox wird automatisch gefunden (bei mehreren: `wallbox`), ausblenden mit `show_wallbox: false`.
+
+- **Status**: warum gerade (nicht) geladen wird, z. B. „Lädt mit PV-Überschuss · 3,2 kW · 8,4 kWh“, „Wartet auf PV-Überschuss“, „Manuell gestoppt“, „Kein Auto angesteckt“
+- **Laden starten / stoppen** in einer Taste: Während geladen wird, stoppt sie („Laden stoppen“), sonst startet sie („Laden starten“). Ohne angestecktes Auto ist sie gesperrt.
+- **Modus** mit einem Tipp, jeweils mit kurzer Erklärung darunter:
+
+| Modus | Was die Karte an der Wallbox einstellt |
+| :--- | :--- |
+| **PV-Überschuss** | Lademodus *Eco*, PV-Überschuss an, Ladestrom 16 A (damit der ganze Überschuss genutzt werden kann) |
+| **Schnell (11 kW)** | Lademodus *Standard*, Ladestrom 16 A |
+| **Langsam (4,2 kW)** | Lademodus *Standard*, Ladestrom 6 A |
+
+  Ist an der Wallbox etwas anderes eingestellt (z. B. *Nächste Fahrt* oder 10 A), ist kein Modus markiert und die Karte zeigt die aktuelle Einstellung an. Die Stromstärken lassen sich mit `wallbox_fast_current` und `wallbox_slow_current` ändern.
+- **Hausspeicher-Mindeststand** (nur im Modus PV-Überschuss): Schieberegler für die *PV-Batterie-Schwelle*. PV-Laden startet erst, wenn der Hausspeicher diesen Ladestand erreicht hat.
+
+| Rolle | Entität (Beispiel Wattpilot) |
+| :--- | :--- |
+| `wb_mode` | `select.wattpilot_…_lademodus` |
+| `wb_pv` | `switch.wattpilot_…_pv_uberschuss` |
+| `wb_current` | `number.wattpilot_…_maximaler_ladestrom` (sonst `select.wattpilot_…_ladestrom_voreinstellung`) |
+| `wb_battery` | `number.wattpilot_…_pv_batterie_schwelle` |
+| `wb_start`, `wb_stop` | `button.wattpilot_…_laden_starten`, `button.wattpilot_…_laden_stoppen` |
+| `wb_status`, `wb_plug`, `wb_reason` | `sensor.wattpilot_…_fahrzeugstatus`, `sensor.wattpilot_…_fahrzeug_verbunden`, `sensor.wattpilot_…_ladegrund` |
+| `wb_power`, `wb_energy` | `sensor.wattpilot_…_ladeleistung`, `sensor.wattpilot_…_geladen_aktuelle_verbindung` |
+
+„Laden stoppen“ bleibt an der Wallbox aktiv, bis du wieder „Laden starten“ tippst, auch wenn du den Modus wechselst.
 
 ### PIN zum Entriegeln
 
@@ -76,7 +106,12 @@ type: custom:mercedes-ev-card
 | `target_step` | number | `10` | Schrittweite des Reglers in % (Grenzen kommen aus der Entität, beim GLB 250 30–100 %) |
 | `confirm_unlock` | bool | `true` | Entriegeln erst nach zweitem Tipp |
 | `ask_pin` | bool | `false` | Beim Entriegeln immer nach der PIN fragen |
-| `entities` | map | – | Entitäten einzeln festlegen, Rollen siehe Tabelle oben |
+| `show_wallbox` | bool | `true` | Wallbox-Bereich anzeigen (nur wenn eine Wattpilot-Wallbox gefunden wird) |
+| `wallbox` | string | automatisch | Wallbox-Gerät der Integration Fronius Wattpilot Flex |
+| `wallbox_fast_current` | number | `16` | Ladestrom für „Schnell“ in A (16 A ≈ 11 kW) |
+| `wallbox_slow_current` | number | `6` | Ladestrom für „Langsam“ in A (6 A ≈ 4,2 kW) |
+| `wallbox_battery_step` | number | `5` | Schrittweite des Reglers für den Hausspeicher-Mindeststand in % |
+| `entities` | map | – | Entitäten einzeln festlegen, Rollen siehe Tabellen oben |
 
 ### Beispiel: GLB 250 mit festen Entitäten
 
@@ -128,7 +163,7 @@ Ohne `image` zeigt die Karte nur die Status-Symbole oben rechts.
 
 ## Demo
 
-`demo/index.html` zeigt die Karte mit den Werten des GLB 250 und mehreren Szenarien (Laden, offene Türen, Vorklimatisierung, PIN-Abfrage). Lokal starten:
+`demo/index.html` zeigt die Karte mit den Werten des GLB 250 und mehreren Szenarien (Laden, offene Türen, Vorklimatisierung, PIN-Abfrage) sowie einer simulierten Wattpilot-Wallbox. Lokal starten:
 
 ```bash
 python3 -m http.server 8767
