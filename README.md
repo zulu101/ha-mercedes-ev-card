@@ -12,7 +12,7 @@ Kompakte Lovelace-Karte für einen **elektrischen Mercedes-Benz** (z. B. GLB 250
 
 **Steuerung**
 
-- **Maximalen Ladestand** per Schieberegler (oder − / +) einstellen, in 10-%-Schritten. Der Regler ist beschriftet („Maximaler Ladestand – bis zu diesem Wert lädt das Auto die Batterie“) und zeigt an, solange der neue Wert ans Fahrzeug übertragen wird.
+- **Maximalen Ladestand** direkt in der Ladestandsleiste einstellen: Der Punkt auf der Leiste markiert den maximalen Ladestand und lässt sich verschieben (10-%-Schritte, auch per Pfeiltasten). Darunter steht „Max. Ladestand 80 % · 343 km · Punkt ziehen zum Ändern“, während der Übertragung „Wird ans Fahrzeug übertragen …“. Werte unter dem Minimum der Integration (beim GLB 250 30 %) sind nicht möglich.
 - **Verriegeln / Entriegeln**: Entriegeln mit Bestätigung (zweiter Tipp) und bei Bedarf PIN-Abfrage
 - **Vorklimatisierung starten / stoppen**
 - **Wallbox (optional, Fronius Wattpilot)**: siehe [Wallbox](#wallbox-fronius-wattpilot)
@@ -102,7 +102,7 @@ type: custom:mercedes-ev-card
 | `name` | string | Modell | Name über dem Ladestand (ohne `name` wird zusätzlich das Kennzeichen angezeigt) |
 | `image` | string | – | URL eines Fahrzeugbilds, z. B. `/local/glb250.webp`; Dateipfade wie `/homeassistant/www/…` werden umgewandelt (siehe unten) |
 | `show_controls` | bool | `true` | Steuerung anzeigen |
-| `show_target` | bool | `true` | Regler für den maximalen Ladestand anzeigen |
+| `show_target` | bool | `true` | Maximalen Ladestand in der Leiste verschiebbar machen (sonst nur Markierung) |
 | `target_step` | number | `10` | Schrittweite des Reglers in % (Grenzen kommen aus der Entität, beim GLB 250 30–100 %) |
 | `confirm_unlock` | bool | `true` | Entriegeln erst nach zweitem Tipp |
 | `ask_pin` | bool | `false` | Beim Entriegeln immer nach der PIN fragen |

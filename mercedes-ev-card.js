@@ -13,7 +13,7 @@
  * No build step, no external dependencies.
  */
 
-const CARD_VERSION = "1.2.0";
+const CARD_VERSION = "1.3.0";
 const PLATFORM = "mbapi2020";
 const PENDING_MS = 90 * 1000; // car commands can take a while to be confirmed
 
@@ -98,6 +98,7 @@ const I18N = {
     max_soc: "Maximaler Ladestand",
     max_soc_desc: "Bis zu diesem Wert lädt das Auto die Batterie",
     max_soc_pending: "Wird ans Fahrzeug übertragen …",
+    max_soc_hint: "Punkt ziehen zum Ändern",
     range_at_target: "{km} bei {p} %",
     charge: {
       0: "Lädt", 1: "Laden beendet", 2: "Ladepause", 3: "Nicht eingesteckt", 4: "Ladefehler", 5: "Lädt langsam",
@@ -195,6 +196,7 @@ const I18N = {
     max_soc: "Maximum state of charge",
     max_soc_desc: "The car charges the battery up to this level",
     max_soc_pending: "Sending to the car …",
+    max_soc_hint: "drag the dot to change",
     range_at_target: "{km} at {p} %",
     charge: {
       0: "Charging", 1: "Charging finished", 2: "Charging paused", 3: "Not plugged in", 4: "Charging error", 5: "Slow charging",
@@ -877,6 +879,18 @@ class MercedesEvCard extends HTMLElement {
       rangeSub = t.range_at_target.replace("{km}", `${this._fmt(d.rangeMax)} km`).replace("{p}", this._fmt(d.max));
     }
 
+    // maximum state of charge: a handle on the charge bar (unless controls are hidden)
+    const c = this._config;
+    const maxSt = this._state("max_soc");
+    let target = null;
+    if (c.show_controls && c.show_target && usable(maxSt)) {
+      const a = maxSt.attributes;
+      const step = Math.max(Number(a.step) || 1, Number(c.target_step) || 1);
+      const min = Math.ceil(Number(a.min ?? 50) / step) * step;
+      const max = Number(a.max ?? 100);
+      target = { step, min, max, value: clamp(d.max ?? max, min, max) };
+    }
+
     let alert = "";
     if (d.open.length) {
       const parts = d.open.map((k) => t.parts[k]);
@@ -887,13 +901,19 @@ class MercedesEvCard extends HTMLElement {
 
     return `
       <div class="status">
-        <div class="bar" style="--soc-color:${color}">
-          <div class="bar-fill${d.charging ? " charging" : ""}" style="width:${clamp(d.soc ?? 0, 0, 100)}%"></div>
-          ${d.max != null ? `<div class="bar-max" style="left:${clamp(d.max, 0, 100)}%"></div>` : ""}
+        <div class="bar-wrap${target ? " editable" : ""}">
+          <div class="bar" style="--soc-color:${color}">
+            <div class="bar-fill${d.charging ? " charging" : ""}" style="width:${clamp(d.soc ?? 0, 0, 100)}%"></div>
+            ${d.max != null && !target ? `<div class="bar-max" style="left:${clamp(d.max, 0, 100)}%"></div>` : ""}
+          </div>
+          ${target ? `<input class="soc-slider${d.maxPending ? " pending" : ""}" type="range" min="0" max="100" step="${target.step}"
+            value="${target.value}" data-min="${target.min}" data-max="${target.max}" aria-label="${esc(t.max_soc)}">` : ""}
         </div>
         <div class="sub">
-          ${d.max != null ? `<span class="target-label">${svgIcon(ICONS.target, 13)} ${esc(t.target)} ${esc(this._fmt(d.max))} %</span>` : ""}
-          ${rangeSub ? `<span>· ${esc(rangeSub)}</span>` : ""}
+          ${d.max != null ? `<span class="target-label">${svgIcon(ICONS.target, 13)} ${esc(t.target)} <b class="target-val">${esc(this._fmt(target ? target.value : d.max))}</b> %</span>` : ""}
+          ${rangeSub ? `<span>· ${esc(target ? `${this._fmt(d.rangeMax)} km` : rangeSub)}</span>` : ""}
+          ${d.maxPending ? `<span class="target-hint pending">· ${esc(t.max_soc_pending)}</span>`
+            : target ? `<span class="target-hint">· ${esc(t.max_soc_hint)}</span>` : ""}
         </div>
         <div class="lines">
           ${line ? `<div class="state" style="--state-color:${line.color}" data-entity="${esc(this._entities.charging_status || "")}">
@@ -907,19 +927,6 @@ class MercedesEvCard extends HTMLElement {
     const t = this._t;
     const c = this._config;
     const rows = [];
-
-    // maximum state of charge
-    const maxSt = this._state("max_soc");
-    if (c.show_target && maxSt) {
-      const a = maxSt.attributes;
-      const step = Math.max(Number(a.step) || 1, Number(c.target_step) || 1);
-      const min = Math.ceil(Number(a.min ?? 50) / step) * step;
-      rows.push(this._sliderCtrl({
-        key: "max_soc", st: maxSt, icon: ICONS.target, color: COLORS.charge,
-        label: t.max_soc, desc: d.maxPending ? t.max_soc_pending : t.max_soc_desc, pending: d.maxPending,
-        min, max: Number(a.max ?? 100), step, value: d.max,
-      }));
-    }
 
     // lock + climate tiles
     const tiles = [];
@@ -1081,6 +1088,36 @@ class MercedesEvCard extends HTMLElement {
       });
     });
 
+    const soc = root.querySelector(".soc-slider");
+    if (soc) {
+      const min = Number(soc.dataset.min);
+      const max = Number(soc.dataset.max);
+      const step = Number(soc.step) || 1;
+      const label = root.querySelector(".target-val");
+      // the slider spans 0–100 % like the bar, the entity allows only min–max
+      const limit = () => {
+        const v = clamp(Number(soc.value), min, max);
+        if (Number(soc.value) !== v) soc.value = v;
+        label.textContent = this._fmt(v);
+        return v;
+      };
+      const commit = () => {
+        this._busy = false;
+        const value = limit();
+        if (value !== this._data().max) this._setMaxSoc(value);
+        else this._render();
+      };
+      soc.addEventListener("pointerdown", () => (this._busy = true));
+      soc.addEventListener("input", () => {
+        this._busy = true;
+        limit();
+      });
+      soc.addEventListener("change", commit);
+      soc.addEventListener("blur", () => {
+        if (this._busy) commit();
+      });
+    }
+
     root.querySelectorAll("[data-slider]").forEach((ctrl) => {
       const key = ctrl.dataset.slider;
       const slider = ctrl.querySelector(".slider");
@@ -1213,6 +1250,24 @@ const STYLES = `
   .status { display: flex; flex-direction: column; gap: 5px; margin-top: -4px; }
   .lines { display: flex; flex-wrap: wrap; gap: 4px 16px; }
   .bar { position: relative; height: 8px; border-radius: 4px; background: var(--divider-color, #e0e0e0); margin: 3px 0 1px; }
+  .bar-wrap { position: relative; }
+  .bar-wrap.editable { padding: 7px 0; margin: -7px 0 -5px; }
+  .bar-wrap.editable .bar { height: 10px; border-radius: 5px; }
+  /* the range input covers the bar; it is wider by one thumb so the thumb centre matches the bar scale */
+  .soc-slider { position: absolute; top: 0; bottom: 0; left: -11px; width: calc(100% + 22px); margin: 0; padding: 0;
+    -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; touch-action: none; }
+  .soc-slider:focus { outline: none; }
+  .soc-slider::-webkit-slider-runnable-track { background: transparent; height: 100%; }
+  .soc-slider::-moz-range-track { background: transparent; }
+  .soc-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: 0; border-radius: 50%;
+    background: var(--card-background-color, #fff); border: 3px solid ${COLORS.charge}; box-sizing: border-box; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+  .soc-slider::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; box-sizing: border-box;
+    background: var(--card-background-color, #fff); border: 3px solid ${COLORS.charge}; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+  .soc-slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px color-mix(in srgb, ${COLORS.charge} 35%, transparent); }
+  .soc-slider.pending::-webkit-slider-thumb { animation: pulse 1.4s ease-in-out infinite; }
+  .target-val { font-weight: 600; color: var(--primary-text-color); }
+  .target-hint.pending { color: ${COLORS.charge}; animation: pulse 1.4s ease-in-out infinite; }
+  .sub svg { flex: none; align-self: center; }
   .bar-fill { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--soc-color); transition: width .6s; }
   .bar-fill.charging { background: linear-gradient(90deg, var(--soc-color) 0%, color-mix(in srgb, var(--soc-color) 55%, #fff) 50%, var(--soc-color) 100%);
     background-size: 200% 100%; animation: flow 2s linear infinite; }
