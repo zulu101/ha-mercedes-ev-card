@@ -11,7 +11,7 @@
  * No build step, no external dependencies.
  */
 
-const CARD_VERSION = "1.1.0";
+const CARD_VERSION = "1.1.1";
 const PLATFORM = "mbapi2020";
 const PENDING_MS = 90 * 1000; // car commands can take a while to be confirmed
 
@@ -187,6 +187,20 @@ const DEFAULTS = {
 
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+/**
+ * Turns a file-system path to the `www` folder (as shown by the File editor or
+ * Studio Code Server) into the URL Home Assistant serves it at, e.g.
+ * `/homeassistant/www/images/car.png` or `/config/www/car.png` → `/local/…`.
+ * Anything else (URLs, `/local/…`, `/api/…`, `data:` …) is returned unchanged.
+ */
+const imageUrl = (src) => {
+  const s = String(src ?? "").trim();
+  const m = s.match(/^\/?(?:(?:homeassistant|config)\/)?www\/(.+)$/i);
+  if (m) return `/local/${m[1]}`;
+  if (/^local\//i.test(s)) return `/${s}`;
+  return s;
+};
 
 const svgIcon = (path, size = 24) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true"><path fill="currentColor" d="${path}"/></svg>`;
@@ -575,7 +589,7 @@ class MercedesEvCard extends HTMLElement {
     if (!this._config.image) return badges ? `<div class="badges inline">${badges}</div>` : "";
     return `
       <div class="photo${d.climate ? " climate" : ""}" role="button" tabindex="0" data-entity="${esc(this._entities.lock_sensor || this._entities.lock || "")}">
-        <img src="${esc(this._config.image)}" alt="${esc(this._carName())}" draggable="false">
+        <img src="${esc(imageUrl(this._config.image))}" alt="${esc(this._carName())}" draggable="false">
         ${badges ? `<div class="badges">${badges}</div>` : ""}
       </div>`;
   }

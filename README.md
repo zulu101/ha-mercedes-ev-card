@@ -70,7 +70,7 @@ type: custom:mercedes-ev-card
 | `device` | string | automatisch | Fahrzeug-Gerät der Integration (bei mehreren Autos) |
 | `title` | string | – | Überschrift der Karte |
 | `name` | string | Modell | Name über dem Ladestand (ohne `name` wird zusätzlich das Kennzeichen angezeigt) |
-| `image` | string | – | URL eines Fahrzeugbilds, z. B. `/local/glb250.webp` (siehe unten) |
+| `image` | string | – | URL eines Fahrzeugbilds, z. B. `/local/glb250.webp`; Dateipfade wie `/homeassistant/www/…` werden umgewandelt (siehe unten) |
 | `show_controls` | bool | `true` | Steuerung anzeigen |
 | `show_target` | bool | `true` | Regler für den maximalen Ladestand anzeigen |
 | `target_step` | number | `10` | Schrittweite des Reglers in % (Grenzen kommen aus der Entität, beim GLB 250 30–100 %) |
@@ -116,6 +116,8 @@ Die Karte bringt kein Foto mit. So bindest du eines ein:
 type: custom:mercedes-ev-card
 image: /local/glb250.webp
 ```
+
+Der Ordner `config/www/` ist im Browser unter `/local/` erreichbar. Trägst du stattdessen den Dateipfad ein, wie ihn File editor oder Studio Code Server anzeigen (`/homeassistant/www/glb250.webp` oder `/config/www/glb250.webp`), wandelt die Karte ihn selbst in `/local/glb250.webp` um.
 
 Ohne `image` zeigt die Karte nur die Status-Symbole oben rechts.
 
