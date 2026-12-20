@@ -13,7 +13,7 @@
  * No build step, no external dependencies.
  */
 
-const CARD_VERSION = "1.3.0";
+const CARD_VERSION = "1.3.1";
 const PLATFORM = "mbapi2020";
 const PENDING_MS = 90 * 1000; // car commands can take a while to be confirmed
 
@@ -1255,13 +1255,15 @@ const STYLES = `
   .bar-wrap.editable .bar { height: 10px; border-radius: 5px; }
   /* the range input covers the bar; it is wider by one thumb so the thumb centre matches the bar scale */
   .soc-slider { position: absolute; top: 0; bottom: 0; left: -11px; width: calc(100% + 22px); margin: 0; padding: 0;
-    -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; touch-action: none; }
+    -webkit-appearance: none; appearance: none; background: transparent; touch-action: none;
+    /* only the dot reacts: a tap or a scroll gesture on the bar must never move the value */
+    pointer-events: none; }
   .soc-slider:focus { outline: none; }
   .soc-slider::-webkit-slider-runnable-track { background: transparent; height: 100%; }
   .soc-slider::-moz-range-track { background: transparent; }
-  .soc-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: 0; border-radius: 50%;
+  .soc-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: 0; border-radius: 50%; pointer-events: auto; cursor: grab;
     background: var(--card-background-color, #fff); border: 3px solid ${COLORS.charge}; box-sizing: border-box; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
-  .soc-slider::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; box-sizing: border-box;
+  .soc-slider::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; box-sizing: border-box; pointer-events: auto; cursor: grab;
     background: var(--card-background-color, #fff); border: 3px solid ${COLORS.charge}; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
   .soc-slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px color-mix(in srgb, ${COLORS.charge} 35%, transparent); }
   .soc-slider.pending::-webkit-slider-thumb { animation: pulse 1.4s ease-in-out infinite; }

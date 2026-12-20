@@ -12,7 +12,7 @@ Kompakte Lovelace-Karte für einen **elektrischen Mercedes-Benz** (z. B. GLB 250
 
 **Steuerung**
 
-- **Maximalen Ladestand** direkt in der Ladestandsleiste einstellen: Der Punkt auf der Leiste markiert den maximalen Ladestand und lässt sich verschieben (10-%-Schritte, auch per Pfeiltasten). Darunter steht „Max. Ladestand 80 % · 343 km · Punkt ziehen zum Ändern“, während der Übertragung „Wird ans Fahrzeug übertragen …“. Werte unter dem Minimum der Integration (beim GLB 250 30 %) sind nicht möglich.
+- **Maximalen Ladestand** direkt in der Ladestandsleiste einstellen: Der Punkt auf der Leiste markiert den maximalen Ladestand und lässt sich verschieben (10-%-Schritte, auch per Pfeiltasten). Darunter steht „Max. Ladestand 80 % · 343 km · Punkt ziehen zum Ändern“, während der Übertragung „Wird ans Fahrzeug übertragen …“. Werte unter dem Minimum der Integration (beim GLB 250 30 %) sind nicht möglich. Nur der Punkt selbst reagiert: Ein Tippen oder Wischen auf der Leiste (z. B. beim Scrollen auf einem Wand-Tablet) verändert den Wert nicht.
 - **Verriegeln / Entriegeln**: Entriegeln mit Bestätigung (zweiter Tipp) und bei Bedarf PIN-Abfrage
 - **Vorklimatisierung starten / stoppen**
 - **Wallbox (optional, Fronius Wattpilot)**: siehe [Wallbox](#wallbox-fronius-wattpilot)
